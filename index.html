@@ -70,7 +70,7 @@ header button{padding:5px 9px;white-space:nowrap}
  <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 1L10 5L0 9z" class="mk"/></marker></defs>
  <rect id="bg" width="100%" height="100%" fill="url(#dots)"/><g id="w"></g></svg>
  <div id="bar"></div>
- <div class="hint">Arraste no vazio para selecionar · Espaço + arrastar move a tela · duplo clique escreve · puxe os círculos para ligar · roda rola a tela · Ctrl + roda dá zoom</div>
+ <div class="hint">Arraste no vazio para selecionar · Espaço + arrastar move a tela · duplo clique escreve · puxe um círculo para criar outra forma ligada · roda rola a tela · Ctrl + roda dá zoom</div>
 </main></section>
 <section id="home"><header><div class="brand"><img alt="Femik" id="lg2"></div><span style="font-weight:600;color:#fff;font-size:17px">Workflow</span><span class="sp"></span><input id="q" placeholder="Buscar projetos" aria-label="Buscar projetos" style="padding:6px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fff;font:inherit"><button id="hi">Importar JSON</button><button id="nw" class="pri">Novo fluxograma</button><input type="file" id="fh" accept=".json,application/json" hidden></header><div class="hbody"><aside id="side"></aside><div id="hm"></div></div></section>
 <div id="md"><div class="box" id="bx"></div></div>
@@ -84,7 +84,7 @@ const NAMES={rect:'Retângulo',round:'Arredondado',diamond:'Decisão',oval:'Iní
 const ICO={rect:'<rect x="3" y="6" width="18" height="12"/>',round:'<rect x="3" y="6" width="18" height="12" rx="5"/>',diamond:'<path d="M12 3L21 12L12 21L3 12z"/>',oval:'<rect x="2" y="7" width="20" height="10" rx="5"/>',note:'<path d="M4 4h16v11l-5 5H4z M15 20v-5h5"/>',text:'<path d="M5 6h14M12 6v13"/>',io:'<path d="M7 6h14l-4 12H3z"/>',hex:'<path d="M7 5h10l5 7-5 7H7l-5-7z"/>',db:'<path d="M4 7c0-3 16-3 16 0v10c0 3-16 3-16 0z M4 7c0 3 16 3 16 0"/>'};
 const KEY='femik-wf-v1';
 let doc={n:[],e:[]},view={x:120,y:40,k:1},sel=new Set(),selE=null,undo=[],redo=[],last='',drag=null,conn=null,edt=null,seq=0;
-let mq=null,spaceDown=false,clip=null,pn=0;
+let mq=null,newEdit=null,spaceDown=false,clip=null,pn=0;
 const uid=()=>Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nd=id=>doc.n.find(n=>n.id===id);
@@ -136,7 +136,7 @@ function build(exp){const C=exp?{mut:'#6B6490',ink:'#14102E',bg:'#fff'}:{mut:'va
 function render(){let o=build(false);
  for(const id of sel){const n=nd(id);if(!n)continue;o+=`<rect x="${n.x-5}" y="${n.y-5}" width="${n.w+10}" height="${n.h+10}" rx="8" fill="none" stroke="#A855F7" stroke-dasharray="5 4" pointer-events="none"/>`}
  if(sel.size===1){const n=nd([...sel][0]);if(n){const pts=[[n.x+n.w/2,n.y-16],[n.x+n.w+16,n.y+n.h/2],[n.x+n.w/2,n.y+n.h+16],[n.x-16,n.y+n.h/2]];
-  o+=pts.map(p=>`<circle class="hd" data-s="${n.id}" cx="${p[0]}" cy="${p[1]}" r="7"/>`).join('')+`<rect class="rs" data-rs="${n.id}" x="${n.x+n.w-5}" y="${n.y+n.h-5}" width="11" height="11" rx="2"/>`}}
+  o+=pts.map((p,i)=>`<circle class="hd" data-s="${n.id}" data-d="${'trbl'[i]}" cx="${p[0]}" cy="${p[1]}" r="7"/>`).join('')+`<rect class="rs" data-rs="${n.id}" x="${n.x+n.w-5}" y="${n.y+n.h-5}" width="11" height="11" rx="2"/>`}}
  if(mq)o+=`<rect x="${mq.x}" y="${mq.y}" width="${mq.w}" height="${mq.h}" fill="rgba(168,85,247,.08)" stroke="#A855F7" stroke-dasharray="4 3" pointer-events="none"/>`;
  if(conn)o+=`<line x1="${conn.x0}" y1="${conn.y0}" x2="${conn.x}" y2="${conn.y}" stroke="#A855F7" stroke-width="2" stroke-dasharray="6 4" pointer-events="none"/>`;
  $('w').setAttribute('transform',`translate(${view.x},${view.y}) scale(${view.k})`);$('w').innerHTML=o;
@@ -186,10 +186,11 @@ $('tools').addEventListener('click',ev=>{const b=ev.target.closest('button');if(
 const cv=$('cv');
 const world=ev=>{const r=cv.getBoundingClientRect();return{x:(ev.clientX-r.left-view.x)/view.k,y:(ev.clientY-r.top-view.y)/view.k}};
 const nodeAt=(p,skip)=>[...doc.n].reverse().find(n=>n.id!==skip&&p.x>=n.x&&p.x<=n.x+n.w&&p.y>=n.y&&p.y<=n.y+n.h);
-cv.addEventListener('pointerdown',ev=>{if(edt)finishEdit();const t=ev.target,p=world(ev);cv.setPointerCapture(ev.pointerId);
+let lastD=null;
+cv.addEventListener('pointerdown',ev=>{if(edt)finishEdit();const nw=performance.now();if(lastD&&!ev.target.closest('[data-s]')&&nw-lastD.t<400&&Math.hypot(ev.clientX-lastD.x,ev.clientY-lastD.y)<8){lastD=null;const x=ev.clientX,y=ev.clientY;setTimeout(()=>dbl({clientX:x,clientY:y}),30);return}lastD={t:nw,x:ev.clientX,y:ev.clientY};const t=ev.target,p=world(ev);cv.setPointerCapture(ev.pointerId);
  if(spaceDown||ev.button===1){drag={m:'pan',sx:ev.clientX,sy:ev.clientY,vx:view.x,vy:view.y};return}
  const hd=t.closest('[data-s]'),rs=t.closest('[data-rs]'),ne=t.closest('[data-n]'),ee=t.closest('[data-e]');
- if(hd){const n=nd(hd.dataset.s);conn={from:n.id,x0:+hd.getAttribute('cx'),y0:+hd.getAttribute('cy'),x:p.x,y:p.y};drag={m:'conn'}}
+ if(hd){const n=nd(hd.dataset.s);conn={from:n.id,d:hd.dataset.d,x0:+hd.getAttribute('cx'),y0:+hd.getAttribute('cy'),x:p.x,y:p.y};drag={m:'conn'}}
  else if(rs){const n=nd(rs.dataset.rs);drag={m:'rs',n,p0:p,w:n.w,h:n.h}}
  else if(ne){const id=ne.dataset.n;selE=null;if(ev.shiftKey){sel.has(id)?sel.delete(id):sel.add(id)}else if(!sel.has(id)){const g=nd(id).g;sel=new Set(g?doc.n.filter(q=>q.g===g).map(q=>q.id):[id])};
   drag={m:'mv',p0:p,o:new Map([...sel].map(i=>[i,{x:nd(i).x,y:nd(i).y}]))}}
@@ -205,8 +206,14 @@ cv.addEventListener('pointermove',ev=>{if(!drag)return;const p=world(ev);
  else if(drag.m==='conn'){conn.x=p.x;conn.y=p.y}
  render()});
 cv.addEventListener('pointerup',ev=>{if(!drag)return;const p=world(ev);
- if(drag.m==='conn'){const t=nodeAt(p,conn.from);if(t&&!doc.e.some(e=>e.a===conn.from&&e.b===t.id))doc.e.push({id:uid(),a:conn.from,b:t.id,l:''});conn=null}
- drag=null;mq=null;commit()});
+ if(drag.m==='conn'){const t=nodeAt(p,conn.from),src=nd(conn.from);
+  if(t){if(!doc.e.some(e=>e.a===conn.from&&e.b===t.id))doc.e.push({id:uid(),a:conn.from,b:t.id,l:''})}
+  else if(src){const dist=Math.hypot(p.x-conn.x0,p.y-conn.y0),ty=(src.t==='text'||src.t==='note')?'round':src.t,sz=SZ[ty];let d,x,y;
+   if(dist<10){d=conn.d;x=d==='r'?src.x+src.w+80:d==='l'?src.x-80-sz[0]:src.x+(src.w-sz[0])/2;y=d==='b'?src.y+src.h+72:d==='t'?src.y-72-sz[1]:src.y+(src.h-sz[1])/2}
+   else{const dx=p.x-(src.x+src.w/2),dy=p.y-(src.y+src.h/2);d=Math.abs(dx)>Math.abs(dy)?(dx>0?'r':'l'):(dy>0?'b':'t');x=p.x-sz[0]/2;y=p.y-sz[1]/2}
+   const nn={id:uid(),t:ty,x:snapG(x),y:snapG(y),w:sz[0],h:sz[1],txt:'',c:src.c};doc.n.push(nn);doc.e.push({id:uid(),a:src.id,b:nn.id,l:'',sa:d,sb:OPP[d]});sel=new Set([nn.id]);selE=null;newEdit=nn}
+  conn=null}
+ drag=null;mq=null;commit();if(newEdit){const n=newEdit;newEdit=null;setTimeout(()=>startEdit(n),30)}});
 cv.addEventListener('wheel',ev=>{ev.preventDefault();if(!ev.ctrlKey&&!ev.metaKey){const sh=ev.shiftKey&&!ev.deltaX;view.x-=sh?ev.deltaY:ev.deltaX;view.y-=sh?0:ev.deltaY;render();persist();return}const r=cv.getBoundingClientRect(),k=Math.min(3,Math.max(.15,view.k*(ev.deltaY<0?1.1:1/1.1))),mx=ev.clientX-r.left,my=ev.clientY-r.top;
  view.x=mx-(mx-view.x)*k/view.k;view.y=my-(my-view.y)*k/view.k;view.k=k;render();persist()},{passive:false});
 function zoom(f){const r=cv.getBoundingClientRect(),k=Math.min(3,Math.max(.15,view.k*f)),mx=r.width/2,my=r.height/2;view.x=mx-(mx-view.x)*k/view.k;view.y=my-(my-view.y)*k/view.k;view.k=k;render()}
@@ -224,14 +231,16 @@ function finishEdit(){if(!edt)return;const{o,isEdge}=edt;edt=null;ta.style.displ
  if(isEdge)o.l=ta.value.trim();else{o.txt=ta.value;const L=lines(o).length;o.h=Math.max(o.h,snapG(L*((o.fs||14)+4)+28))}commit()}
 ta.addEventListener('keydown',ev=>{if(ev.key==='Escape'){edt=null;ta.style.display='none'}else if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();finishEdit()}});
 ta.addEventListener('blur',()=>setTimeout(finishEdit,0));
-cv.addEventListener('dblclick',ev=>{const ne=ev.target.closest('[data-n]'),ee=ev.target.closest('[data-e]');
- if(ne)startEdit(nd(ne.dataset.n));else if(ee)startEdit(doc.e.find(e=>e.id===ee.dataset.e),true)});
-addEventListener('keydown',ev=>{if(edt||ev.target.tagName==='INPUT'||$('ed').style.display!=='flex')return;const m=ev.ctrlKey||ev.metaKey,k=ev.key.toLowerCase();
+function dbl(ev){for(const el of document.elementsFromPoint(ev.clientX,ev.clientY)){const ne=el.closest&&el.closest('[data-n]');if(ne){const n=nd(ne.dataset.n);if(n){sel=new Set([n.id]);selE=null;render();startEdit(n)}return}
+ const ee=el.closest&&el.closest('[data-e]');if(ee){const e=doc.e.find(q=>q.id===ee.dataset.e);if(e)startEdit(e,true);return}}}
+cv.addEventListener('dblclick',dbl);
+addEventListener('keydown',ev=>{if(edt||ev.target.tagName==='INPUT'||ev.target.tagName==='TEXTAREA'||$('ed').style.display!=='flex')return;const m=ev.ctrlKey||ev.metaKey,k=ev.key.toLowerCase();
  if((k==='delete'||k==='backspace')&&(sel.size||selE)){ev.preventDefault();del();commit()}
  else if(m&&k==='z'){ev.preventDefault();ev.shiftKey?doRedo():doUndo()}else if(m&&k==='y'){ev.preventDefault();doRedo()}
  else if(m&&k==='d'&&sel.size){ev.preventDefault();dup();commit()}else if(m&&k==='a'){ev.preventDefault();sel=new Set(doc.n.map(n=>n.id));render()}
  else if(m&&k==='c'&&sel.size)copy();else if(m&&k==='v'){ev.preventDefault();paste()}
  else if(k.startsWith('arrow')&&sel.size){ev.preventDefault();const d=ev.shiftKey?40:8,dx=k==='arrowleft'?-d:k==='arrowright'?d:0,dy=k==='arrowup'?-d:k==='arrowdown'?d:0;sel.forEach(i=>{const n=nd(i);n.x+=dx;n.y+=dy});commit()}
+ else if((k==='enter'||k==='f2')&&sel.size===1){ev.preventDefault();startEdit(nd([...sel][0]))}
  else if(k==='escape'){sel.clear();selE=null;render()}});
 
 function copy(){const ns=[...sel].map(nd).filter(Boolean),ids=new Set(ns.map(n=>n.id));clip=JSON.stringify({n:ns,e:doc.e.filter(e=>ids.has(e.a)&&ids.has(e.b))});pn=0}
